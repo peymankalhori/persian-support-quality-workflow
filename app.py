@@ -10,10 +10,6 @@ from src.core.config import get_settings
 from src.graph.workflow import run_workflow, resume_workflow
 
 
-# ---------------------------------------------------------
-# Page configuration
-# ---------------------------------------------------------
-
 st.set_page_config(
     page_title="Persian Support Quality Workflow",
     page_icon="🤖",
@@ -21,10 +17,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-
-# ---------------------------------------------------------
-# Persian RTL styling
-# ---------------------------------------------------------
 
 st.markdown(
     """
@@ -35,22 +27,9 @@ st.markdown(
         font-family: 'Vazirmatn', sans-serif;
     }
 
-    .stApp {
+    .stApp, [data-testid="stSidebar"] {
         direction: rtl;
         text-align: right;
-    }
-
-    [data-testid="stSidebar"] {
-        direction: rtl;
-        text-align: right;
-    }
-
-    [data-testid="stMetric"] {
-        direction: rtl;
-        text-align: right;
-        background: rgba(128, 128, 128, 0.08);
-        padding: 14px;
-        border-radius: 12px;
     }
 
     .hero {
@@ -64,12 +43,10 @@ st.markdown(
     .hero h1 {
         color: white;
         font-size: 28px;
-        margin-bottom: 8px;
     }
 
     .hero p {
         color: #dbeafe;
-        margin-bottom: 0;
     }
 
     .notice {
@@ -78,12 +55,6 @@ st.markdown(
         background: rgba(245, 158, 11, 0.10);
         border: 1px solid rgba(245, 158, 11, 0.35);
         margin: 12px 0;
-    }
-
-    .ltr {
-        direction: ltr;
-        text-align: left;
-        font-family: monospace;
     }
 
     div.stButton > button {
@@ -96,10 +67,6 @@ st.markdown(
 )
 
 
-# ---------------------------------------------------------
-# Session state
-# ---------------------------------------------------------
-
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = None
 
@@ -109,29 +76,6 @@ if "workflow_result" not in st.session_state:
 if "last_run_time" not in st.session_state:
     st.session_state.last_run_time = None
 
-
-def start_new_session():
-    st.session_state.thread_id = None
-    st.session_state.workflow_result = None
-    st.session_state.last_run_time = None
-
-
-def has_human_interrupt(result):
-    return bool(result and result.get("__interrupt__"))
-
-
-def get_interrupt_payload(result):
-    interrupts = result.get("__interrupt__", [])
-
-    if not interrupts:
-        return {}
-
-    return getattr(interrupts[0], "value", {}) or {}
-
-
-# ---------------------------------------------------------
-# Labels and presentation helpers
-# ---------------------------------------------------------
 
 STATUS_LABELS = {
     "pending": "در حال پردازش",
@@ -150,32 +94,47 @@ CRITERIA_LABELS = {
 }
 
 
+def start_new_session():
+    st.session_state.thread_id = None
+    st.session_state.workflow_result = None
+    st.session_state.last_run_time = None
+
+
+def has_human_interrupt(result):
+    return bool(result and result.get("__interrupt__"))
+
+
+def get_interrupt_payload(result):
+    interrupts = result.get("__interrupt__", [])
+
+    if interrupts:
+        payload = getattr(interrupts[0], "value", None)
+
+        if isinstance(payload, dict):
+            return payload
+
+    return {}
+
+
 def show_workflow_history(history):
     if not history:
         st.info("هنوز سابقه‌ای برای این اجرا ثبت نشده است.")
         return
 
+    labels = {
+        "draft": "تولید پاسخ اولیه",
+        "critique": "ارزیابی کیفیت",
+        "revise": "اصلاح پاسخ",
+        "finalize": "تصمیم نهایی",
+        "human_review": "بررسی انسانی",
+    }
+
     for index, event in enumerate(history, start=1):
-        step = event.get("step", "unknown")
-        message = event.get("message", "")
-
-        labels = {
-            "draft": "تولید پاسخ اولیه",
-            "critique": "ارزیابی کیفیت",
-            "revise": "اصلاح پاسخ",
-            "finalize": "تصمیم نهایی",
-            "human_review": "بررسی انسانی",
-        }
-
         with st.container(border=True):
-            col1, col2 = st.columns([1, 5])
-
-            with col1:
-                st.markdown(f"**مرحله {index}**")
-
-            with col2:
-                st.markdown(f"**{labels.get(step, step)}**")
-                st.caption(message)
+            st.markdown(f"**مرحله {index}**")
+            step = event.get("step", "unknown")
+            st.markdown(f"**{labels.get(step, step)}**")
+            st.caption(event.get("message", ""))
 
 
 def show_quality_criteria(draft):
@@ -187,43 +146,138 @@ def show_quality_criteria(draft):
     for key, criterion in critique.criteria.items():
         label = CRITERIA_LABELS.get(key, key)
 
-        col1, col2 = st.columns([5, 1])
+        st.markdown(f"**{label}**")
 
-        with col1:
-            st.markdown(f"**{label}**")
-            st.progress(
-                criterion.score / criterion.max_score
-                if criterion.max_score
-                else 0
-            )
-            st.caption(criterion.feedback)
+        progress = (
+            criterion.score / criterion.max_score
+            if criterion.max_score
+            else 0
+        )
 
-        with col2:
-            st.markdown(
-                f"**{criterion.score}/{criterion.max_score}**"
-            )
+        st.progress(progress)
+        st.caption(
+            f"{criterion.score}/{criterion.max_score} — "
+            f"{criterion.feedback}"
+        )
 
         st.divider()
 
 
-# ---------------------------------------------------------
-# Sidebar
-# ---------------------------------------------------------
+def render_human_review(result):
+    """Render the human review form only for a real graph interrupt."""
+
+    if not has_human_interrupt(result):
+        return
+
+    payload = get_interrupt_payload(result)
+
+    st.divider()
+    st.header("بررسی و پاسخ‌گویی انسانی")
+
+    st.warning(
+        "پاسخ AI به حدنصاب کیفیت نرسیده است. "
+        "تصمیم کارشناس انسانی برای تکمیل پرونده لازم است."
+    )
+
+    st.markdown("### اطلاعات درخواست")
+
+    st.write(
+        payload.get(
+            "instructions",
+            "پاسخ را بررسی و درباره آن تصمیم‌گیری کن.",
+        )
+    )
+
+    st.markdown("**شکایت مشتری**")
+    st.info(payload.get("complaint", ""))
+
+    st.markdown("**پاسخ پیشنهادی AI**")
+
+    st.text_area(
+        "پاسخ پیشنهادی برای بررسی",
+        value=payload.get("draft", ""),
+        height=160,
+        disabled=True,
+        key=f"review_draft_{st.session_state.thread_id}",
+    )
+
+    st.metric(
+        "امتیاز کیفیت پاسخ AI",
+        f"{payload.get('quality_score', 0)}/100",
+    )
+
+    critic_feedback = payload.get("critic_feedback", [])
+
+    if critic_feedback:
+        with st.expander("دلایل نیاز به بررسی انسانی", expanded=True):
+            for item in critic_feedback:
+                st.warning(item)
+
+    with st.form("human_review_form"):
+        st.subheader("تصمیم کارشناس")
+
+        decision = st.radio(
+            "اقدام موردنظر",
+            options=["approve", "respond", "reject"],
+            format_func=lambda value: {
+                "approve": "تأیید پاسخ AI",
+                "respond": "نوشتن و ثبت پاسخ توسط انسان",
+                "reject": "رد پاسخ و ارجاع پرونده",
+            }[value],
+        )
+
+        human_response = st.text_area(
+            "متن پاسخ کارشناس",
+            placeholder="متن پاسخ نهایی قابل ارسال به مشتری را بنویس.",
+            height=180,
+            max_chars=5000,
+        )
+
+        human_feedback = st.text_area(
+            "یادداشت داخلی کارشناس (اختیاری)",
+            height=100,
+            max_chars=2000,
+        )
+
+        submitted = st.form_submit_button(
+            "ثبت تصمیم کارشناس",
+            type="primary",
+            use_container_width=True,
+        )
+
+        if submitted:
+            if decision == "respond" and not human_response.strip():
+                st.error("برای ثبت پاسخ انسانی، نوشتن متن پاسخ الزامی است.")
+
+            else:
+                try:
+                    with st.spinner("در حال ثبت تصمیم کارشناس..."):
+                        resumed_result = resume_workflow(
+                            thread_id=st.session_state.thread_id,
+                            decision=decision,
+                            feedback=human_feedback.strip() or None,
+                            response_text=human_response.strip(),
+                        )
+
+                    st.session_state.workflow_result = resumed_result
+                    st.success("تصمیم کارشناس ثبت شد.")
+                    st.rerun()
+
+                except Exception as exc:
+                    st.error(f"ثبت تصمیم ناموفق بود: {exc}")
+
 
 with st.sidebar:
     st.title("کنترل پنل")
-
     st.markdown("### تنظیمات مدل")
 
     try:
         settings = get_settings()
 
         st.success("تنظیمات پروژه بارگذاری شد.")
-        st.caption(f"Provider: OpenRouter")
-        st.caption(f"Model: {settings.openrouter_model or 'Not configured'}")
-        st.caption(
-            f"Quality threshold: {settings.quality_threshold}/100"
-        )
+        st.caption("Provider: OpenRouter")
+        st.caption(f"Model: {settings.openrouter_model}")
+        st.caption(f"Quality threshold: {settings.quality_threshold}/100")
         st.caption(f"Maximum revisions: {settings.max_revisions}")
 
         if settings.openrouter_api_key:
@@ -237,21 +291,17 @@ with st.sidebar:
                 response = llm.invoke(
                     "فقط عبارت «اتصال موفق بود» را به فارسی بنویس."
                 )
-
                 st.success("اتصال به مدل موفق بود.")
                 st.write(response.content)
 
-            except Exception:
-                st.error(
-                    "اتصال برقرار نشد. تنظیمات API و وضعیت سرویس را بررسی کن."
-                )
+            except Exception as exc:
+                st.error(f"اتصال برقرار نشد: {exc}")
 
-    except Exception:
-        st.error("بارگذاری تنظیمات پروژه با خطا مواجه شد.")
+    except Exception as exc:
+        st.error(f"بارگذاری تنظیمات ناموفق بود: {exc}")
         settings = None
 
     st.divider()
-
     st.markdown("### نشست فعلی")
 
     if st.session_state.thread_id:
@@ -264,14 +314,9 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-
     st.caption("Persian Support Quality Workflow")
     st.caption("AI Prototype | LangGraph | Streamlit | SQLite")
 
-
-# ---------------------------------------------------------
-# Header
-# ---------------------------------------------------------
 
 st.markdown(
     """
@@ -290,17 +335,13 @@ st.markdown(
     """
     <div class="notice">
         <strong>نکته حریم خصوصی:</strong>
-        این نسخه یک پروتوتایپ عمومی است. لطفاً فقط شکایت‌های آزمایشی وارد کن.
+        این نسخه یک پروتوتایپ عمومی است. فقط شکایت‌های آزمایشی وارد کن.
         اطلاعات واقعی مشتری، رمز عبور، کد یک‌بارمصرف و اطلاعات بانکی را وارد نکن.
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-
-# ---------------------------------------------------------
-# New complaint form
-# ---------------------------------------------------------
 
 st.header("ثبت شکایت جدید")
 
@@ -313,9 +354,7 @@ with st.form("complaint_form", clear_on_submit=False):
 
     complaint = st.text_area(
         "متن شکایت مشتری",
-        placeholder=(
-            "مثال: سه روز است مبلغ از حسابم کم شده اما سفارش ثبت نشده است."
-        ),
+        placeholder="مثال: سه روز است مبلغ از حسابم کم شده اما سفارش ثبت نشده است.",
         height=160,
         max_chars=3000,
     )
@@ -352,18 +391,12 @@ with st.form("complaint_form", clear_on_submit=False):
                     "%Y-%m-%d %H:%M:%S"
                 )
 
-                st.success("گردش کار با موفقیت اجرا شد.")
+                st.success("گردش کار اجرا شد.")
                 st.rerun()
 
-            except Exception:
-                st.error(
-                    "اجرای workflow ناموفق بود. تنظیمات، دیتابیس و لاگ برنامه را بررسی کن."
-                )
+            except Exception as exc:
+                st.error(f"اجرای workflow ناموفق بود: {exc}")
 
-
-# ---------------------------------------------------------
-# Workflow result
-# ---------------------------------------------------------
 
 result = st.session_state.workflow_result
 
@@ -387,26 +420,18 @@ if result:
         st.metric("تعداد اصلاحات", revision_count)
 
     with col3:
-        st.metric(
-            "وضعیت تأیید",
-            "بله" if approved else "خیر",
-        )
+        st.metric("وضعیت تأیید", "بله" if approved else "خیر")
 
     with col4:
         st.metric("وضعیت گردش کار", status_label)
 
-    st.caption(
-        f"Thread ID: {st.session_state.thread_id}"
-    )
+    st.caption(f"Thread ID: {st.session_state.thread_id}")
 
     if st.session_state.last_run_time:
-        st.caption(
-            f"زمان اجرای این نشست: {st.session_state.last_run_time}"
-        )
+        st.caption(f"زمان اجرا: {st.session_state.last_run_time}")
 
-    # Model fallback information
-    model_error = result.get("model_error")
     history = result.get("history", [])
+    model_error = result.get("model_error")
 
     fallback_used = bool(model_error) or any(
         "fallback" in str(event.get("message", "")).lower()
@@ -418,13 +443,7 @@ if result:
             "در یکی از مراحل تولید یا اصلاح پاسخ، از Offline Fallback استفاده شده است."
         )
     else:
-        st.success(
-            "در مراحل ثبت‌شده، نشانه‌ای از استفاده از Offline Fallback وجود ندارد."
-        )
-
-    # Final response
-   
-    # Final response
+        st.success("در مراحل ثبت‌شده، نشانه‌ای از Offline Fallback وجود ندارد.")
 
     draft = result.get("draft", "")
     final_response = result.get("final_response", "")
@@ -433,7 +452,7 @@ if result:
     st.subheader("پاسخ پیشنهادی هوش مصنوعی")
 
     st.text_area(
-        "پاسخ اولیه یا اصلاح‌شده AI",
+        "پاسخ AI",
         value=draft,
         height=200,
         disabled=True,
@@ -446,10 +465,8 @@ if result:
 
         if response_source == "human":
             st.success("این پاسخ توسط کارشناس انسانی نوشته شده است.")
-            source_label = "Human-written response"
         else:
             st.success("این پاسخ توسط AI تولید و تأیید شده است.")
-            source_label = "AI-generated response"
 
         st.text_area(
             "متن پاسخ نهایی",
@@ -459,8 +476,6 @@ if result:
             key=f"final_response_{st.session_state.thread_id}",
         )
 
-        st.caption(f"Response source: {source_label}")
-
         st.download_button(
             "دریافت پاسخ نهایی به صورت فایل متنی",
             data=final_response,
@@ -469,184 +484,42 @@ if result:
             use_container_width=True,
         )
 
-    elif status == "needs_human_review":
-        st.info(
-            "هنوز پاسخ نهایی ثبت نشده است. "
-            "برای تکمیل پرونده، تصمیم کارشناس انسانی لازم است."
-        )
-
     elif status == "rejected":
         st.error("برای این پرونده پاسخ نهایی تأییدشده‌ای ثبت نشده است.")
 
-
-
-    # Critic details
     with st.expander("مشاهده جزئیات ارزیابی کیفیت", expanded=True):
         show_quality_criteria(draft)
 
-    # Feedback
     with st.expander("مشاهده بازخورد ارزیاب"):
         feedback = result.get("feedback", [])
 
         if feedback:
             for item in feedback:
-                if item == "[CRITICAL_POLICY_VIOLATION]":
-                    st.error("نقض معیار مربوط به وعده‌های غیرمجاز تشخیص داده شد.")
-                else:
-                    st.warning(item)
+                st.warning(item)
         else:
             st.success("بازخورد منفی ثبت نشده است.")
 
-    # Workflow history
     with st.expander("مشاهده تاریخچه مراحل اجرا", expanded=True):
         show_workflow_history(history)
 
-    # Human review
-   
-
-
-
-    # Human review
-
     if has_human_interrupt(result):
-        st.divider()
-        st.header("بررسی و پاسخ‌گویی انسانی")
-
-        interrupt_payload = get_interrupt_payload(result)
-
-        st.warning(
-            "پاسخ AI به حد نصاب کیفیت نرسیده است. "
-            "برای تکمیل پرونده، تصمیم کارشناس انسانی لازم است."
-        )
-
-        st.markdown("### اطلاعات درخواست")
-
-        st.write(
-            interrupt_payload.get(
-                "instructions",
-                "پاسخ را بررسی و درباره آن تصمیم‌گیری کن.",
-            )
-        )
-
-        st.markdown("**شکایت مشتری**")
-        st.info(interrupt_payload.get("complaint", ""))
-
-        st.markdown("**پاسخ پیشنهادی AI**")
-        st.text_area(
-            "پاسخ پیشنهادی برای بررسی",
-            value=interrupt_payload.get("draft", ""),
-            height=160,
-            disabled=True,
-            key=f"review_draft_{st.session_state.thread_id}",
-        )
-
-        st.metric(
-            "امتیاز کیفیت پاسخ AI",
-            f"{interrupt_payload.get('quality_score', 0)}/100",
-        )
-
-        critic_feedback = interrupt_payload.get("critic_feedback", [])
-
-        if critic_feedback:
-            with st.expander("دلایل نیاز به بررسی انسانی", expanded=True):
-                for item in critic_feedback:
-                    if item == "[CRITICAL_POLICY_VIOLATION]":
-                        st.error("نقض معیار وعده‌های غیرمجاز")
-                    else:
-                        st.warning(item)
-
-        with st.form("human_review_form"):
-            st.subheader("تصمیم کارشناس")
-
-            decision = st.radio(
-                "اقدام موردنظر",
-                options=["approve", "respond", "reject"],
-                format_func=lambda value: {
-                    "approve": "تأیید پاسخ AI",
-                    "respond": "نوشتن و ثبت پاسخ توسط انسان",
-                    "reject": "رد پاسخ و ارجاع پرونده",
-                }[value],
-            )
-
-            human_response = st.text_area(
-                "متن پاسخ کارشناس",
-                placeholder=(
-                    "اگر گزینه نوشتن پاسخ انسانی را انتخاب کردی، "
-                    "متن پاسخ قابل ارسال به مشتری را اینجا بنویس."
-                ),
-                height=180,
-                max_chars=5000,
-            )
-
-            human_feedback = st.text_area(
-                "یادداشت داخلی کارشناس (اختیاری)",
-                placeholder=(
-                    "دلیل تصمیم، نکته اصلاحی یا توضیح داخلی "
-                    "برای ثبت در تاریخچه."
-                ),
-                height=100,
-                max_chars=2000,
-            )
-
-            review_submitted = st.form_submit_button(
-                "ثبت تصمیم کارشناس",
-                type="primary",
-                use_container_width=True,
-            )
-
-            if review_submitted:
-                if decision == "respond" and not human_response.strip():
-                    st.error(
-                        "برای ثبت پاسخ انسانی، نوشتن متن پاسخ الزامی است."
-                    )
-
-                else:
-                    try:
-                        with st.spinner(
-                            "در حال ثبت تصمیم و پاسخ کارشناس..."
-                        ):
-                            resumed_result = resume_workflow(
-                                thread_id=st.session_state.thread_id,
-                                decision=decision,
-                                feedback=human_feedback.strip() or None,
-                                response_text=human_response.strip(),
-                            )
-
-                        st.session_state.workflow_result = resumed_result
-                        st.success("تصمیم کارشناس با موفقیت ثبت شد.")
-                        st.rerun()
-
-                    except Exception:
-                        st.error(
-                            "ثبت تصمیم ناموفق بود. "
-                            "وضعیت checkpoint و گزارش خطای برنامه را بررسی کن."
-                        )
-
-    elif status == "approved":
-        if result.get("response_source") == "human":
-            st.success(
-                "پاسخ نهایی توسط کارشناس انسانی ثبت شده است."
-            )
-        elif result.get("response_source") == "ai":
-            st.success(
-                "پاسخ توسط سیستم تأیید خودکار شده است."
-            )
-        else:
-            st.success("پاسخ تأیید شده است.")
-
-    elif status == "rejected":
-        st.error(
-            "پاسخ توسط کارشناس رد شده است. "
-            "این پرونده پاسخ نهایی تأییدشده ندارد."
-        )
+        render_human_review(result)
 
     elif status == "needs_human_review":
-        st.warning("این اجرا نیازمند بررسی انسانی است.")
+        st.error(
+            "وضعیت پرونده نیازمند بررسی انسانی است، اما گراف در نقطه توقف انسانی "
+            "قرار نگرفته است. برای جلوگیری از ثبت تصمیم نامعتبر، فرم تصمیم نمایش داده نمی‌شود."
+        )
 
+    elif status == "approved":
+        if response_source == "human":
+            st.success("پاسخ نهایی توسط کارشناس انسانی ثبت شده است.")
+        else:
+            st.success("پاسخ توسط سیستم تأیید خودکار شده است.")
 
-# ---------------------------------------------------------
-# Footer
-# ---------------------------------------------------------
+    elif status == "rejected":
+        st.error("پاسخ توسط کارشناس رد شده است.")
+
 
 st.divider()
 

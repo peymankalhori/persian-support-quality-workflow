@@ -17,9 +17,7 @@ from src.graph.persistence import open_checkpointer
 from src.graph.state import SupportWorkflowState
 
 
-def route_after_critique(
-    state: SupportWorkflowState,
-) -> str:
+def route_after_critique(state: SupportWorkflowState) -> str:
     """Choose the next workflow step based on quality."""
 
     settings = get_settings()
@@ -46,11 +44,7 @@ def route_after_critique(
     return "finalize"
 
 
-
-
-def route_after_finalize(
-    state: SupportWorkflowState,
-) -> str:
+def route_after_finalize(state: SupportWorkflowState) -> str:
     """Route unsuccessful automatic decisions to human review."""
 
     if state.get("status") == "needs_human_review":
@@ -59,13 +53,7 @@ def route_after_finalize(
     return "end"
 
 
-
-
-
-
-def build_workflow(
-    checkpointer: Any | None = None,
-):
+def build_workflow(checkpointer: Any | None = None):
     """Build and compile the support quality workflow."""
 
     builder = StateGraph(SupportWorkflowState)
@@ -164,7 +152,7 @@ def resume_workflow(
     if response_text is not None and not isinstance(response_text, str):
         raise ValueError("Response text must be a string.")
 
-    if decision == "respond" and not (response_text or "").strip():
+    if decision == "respond" and not response_text.strip():
         raise ValueError("Human response cannot be empty.")
 
     settings = get_settings()
@@ -184,6 +172,15 @@ def resume_workflow(
 
     with open_checkpointer(settings.database_path) as checkpointer:
         app = build_workflow(checkpointer=checkpointer)
+
+        snapshot = app.get_state(config)
+
+        if not snapshot.tasks or not any(
+            task.interrupts for task in snapshot.tasks
+        ):
+            raise RuntimeError(
+                "No pending human review interrupt exists for this thread."
+            )
 
         result = app.invoke(
             Command(resume=resume_payload),
