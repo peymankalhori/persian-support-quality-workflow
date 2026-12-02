@@ -1,0 +1,9 @@
+
+langgraph
+langchain-openai
+langchain-core
+python-dotenv
+pydantic
+pytest
+langgraph-checkpoint-sqlite
+streamlit>=1.40,<2.0
