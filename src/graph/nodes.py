@@ -25,6 +25,23 @@ def _history_event(step: str, message: str) -> dict[str, str]:
     }
 
 
+def _merge_model_errors(
+    previous_error: str | None,
+    current_error: str | None,
+) -> str | None:
+    """Preserve model errors across workflow nodes."""
+
+    errors = []
+
+    if previous_error:
+        errors.append(previous_error)
+
+    if current_error and current_error not in errors:
+        errors.append(current_error)
+
+    return "\n".join(errors) if errors else None
+
+
 def draft_node(state: dict[str, Any]) -> dict[str, Any]:
     """Generate the initial customer-support response."""
 
@@ -42,13 +59,16 @@ def draft_node(state: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "draft": draft,
-        "model_error": model_error,
+        "model_error": _merge_model_errors(
+            state.get("model_error"),
+            model_error,
+        ),
         "history": [
             _history_event(
                 "draft",
                 "Initial response generated."
                 if not model_error
-                else "Initial response generated using fallback.",
+                else "Initial response generated using offline fallback.",
             )
         ],
     }
@@ -129,7 +149,7 @@ Critic feedback:
 Rewrite the response while addressing every relevant feedback item.
 """
 
-    model_error = None
+    current_model_error = None
 
     try:
         llm = create_llm(settings)
@@ -147,22 +167,27 @@ Rewrite the response while addressing every relevant feedback item.
             raise ValueError("The model returned an empty revision.")
 
     except Exception as exc:
-        model_error = str(exc)
+        current_model_error = str(exc)
         revised_draft = create_offline_draft(complaint)
 
     next_revision_count = state.get("revision_count", 0) + 1
 
+    combined_model_error = _merge_model_errors(
+        state.get("model_error"),
+        current_model_error,
+    )
+
     return {
         "draft": revised_draft,
         "revision_count": next_revision_count,
-        "model_error": model_error,
+        "model_error": combined_model_error,
         "history": [
             _history_event(
                 "revise",
                 f"Revision {next_revision_count} completed."
                 + (
                     " Offline fallback was used."
-                    if model_error
+                    if current_model_error
                     else ""
                 ),
             )
@@ -171,28 +196,45 @@ Rewrite the response while addressing every relevant feedback item.
 
 
 def finalize_node(state: dict[str, Any]) -> dict[str, Any]:
-    """Set the automatic workflow result."""
+    """Approve only responses that passed quality and used the real model."""
 
     settings = get_settings()
+
     score = state.get("score", 0)
     feedback = state.get("feedback", [])
+    model_error = state.get("model_error")
 
     has_critical_violation = (
         CRITICAL_VIOLATION_MARKER in feedback
     )
 
-    approved = (
+    fallback_used = bool(model_error)
+
+    quality_passed = (
         score >= settings.quality_threshold
         and not has_critical_violation
     )
 
-    status = "approved" if approved else "needs_human_review"
+    # Offline fallback responses must always be reviewed by a human.
+    approved = quality_passed and not fallback_used
 
-    message = (
-        "Response approved automatically."
+    status = (
+        "approved"
         if approved
-        else "Response requires human review."
+        else "needs_human_review"
     )
+
+    if approved:
+        message = "Response approved automatically."
+    elif fallback_used:
+        message = (
+            "Human review required because offline fallback was used."
+        )
+    else:
+        message = (
+            "Response requires human review because quality criteria "
+            "were not satisfied."
+        )
 
     return {
         "approved": approved,
@@ -216,6 +258,7 @@ def human_review_node(state: dict[str, Any]) -> dict[str, Any]:
         "quality_score": state.get("score"),
         "critic_feedback": state.get("feedback", []),
         "revision_count": state.get("revision_count", 0),
+        "fallback_used": bool(state.get("model_error")),
         "instructions": (
             "Choose one action: approve the AI response, "
             "write a human response, or reject the response."
